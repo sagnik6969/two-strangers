@@ -2,6 +2,8 @@
 
 Anonymous, real-time, text-only chat. Opening the page automatically joins a shared waiting pool. Two strangers are randomly paired, can exchange messages, and can disconnect or search again. Leaving clears the conversation on both clients. There are no accounts, profiles, cookies, persistent identifiers, saved messages, or recovery.
 
+![2Strangers desktop UI showing a connected chat, a sample conversation, and a delivery receipt](docs/chat-screenshot.png)
+
 ## Run with Docker
 
 ```sh

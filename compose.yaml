@@ -1,0 +1,54 @@
+name: two-strangers
+
+x-backend: &backend
+  build: ./backend
+  restart: unless-stopped
+  environment: &environment
+    REDIS_URL: redis://redis:6379/0
+    ALLOWED_ORIGINS: '${ALLOWED_ORIGINS:-["http://localhost:8080","http://127.0.0.1:8080"]}'
+    MATCHMAKING_INTERVAL: "${MATCHMAKING_INTERVAL:-0.02}"
+    MATCHMAKING_BATCH_SIZE: "${MATCHMAKING_BATCH_SIZE:-500}"
+  depends_on:
+    redis:
+      condition: service_healthy
+  stop_grace_period: 15s
+
+services:
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--slowlog-log-slower-than", "-1", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+    # No host port and no volume: all coordination state is temporary.
+
+  chat-a:
+    <<: *backend
+    healthcheck: &chat-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  chat-b:
+    <<: *backend
+    healthcheck: *chat-health
+
+  matchmaker:
+    <<: *backend
+    command: ["python", "-m", "strangers.matchmaker"]
+    deploy:
+      replicas: ${MATCHMAKING_INSTANCES:-2}
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      chat-a:
+        condition: service_healthy
+      chat-b:
+        condition: service_healthy

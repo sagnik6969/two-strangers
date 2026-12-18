@@ -1,6 +1,6 @@
 # 2Strangers
 
-Anonymous, real-time, text-only chat. Opening the page automatically joins a shared waiting pool. Two strangers are randomly paired, can exchange messages, and can disconnect or search again. Leaving clears the conversation on both clients. There are no accounts, profiles, cookies, persistent identifiers, saved messages, or recovery.
+Anonymous, real-time, end-to-end encrypted text chat. Opening the page automatically joins a shared waiting pool. Two strangers are randomly paired, can exchange messages, and can disconnect or search again. Leaving clears the conversation on both clients. There are no accounts, profiles, cookies, persistent identifiers, saved messages, or recovery.
 
 ![2Strangers desktop UI showing a connected chat, a sample conversation, and a delivery receipt](docs/chat-screenshot.png)
 
@@ -71,21 +71,22 @@ Tests use a unique Redis namespace and remove only their own keys. The default s
 - **Frontend:** React, TypeScript, Vite. Conversation contents exist only in component memory, with a 500-message visible buffer. There are no analytics, external fonts, storage APIs, or third-party page requests. Text renders as text, never HTML.
 - **Chat service:** FastAPI and asyncio. Each process owns one Redis subscriber/channel, local sockets, per-socket bounded outbound queues, and dedicated writers. Slow consumers are disconnected. A heartbeat reconciles missed match notifications and detects failed workers.
 - **Matchmaking:** each instance atomically leases an even-sized batch from a Redis Set, shuffles it, reserves pairs, and lets the two owning workers confirm availability. Defaults are 20 ms, 500 users maximum, and two processes. Random matching may pair the same people again; no identity/history is retained to prevent that.
-- **State:** Lua makes state transitions atomic. Batch and reservation leases are recoverable and fenced by unique IDs. Session/worker leases expire; recovery removes abandoned metadata. Message contents are only transient Pub/Sub payloads and browser/socket memory, never Redis values or application logs.
-- **Delivery:** the receiver's browser acknowledges each message ID; the sender displays `Delivered` only after that receipt returns. A timeout displays `Delivery unconfirmed`. No automatic retry occurs, avoiding accidental duplicate messages. Receipts confirm browser handling, not human reading.
+- **Encryption:** fresh browser-generated ECDH P-256 keys per match, HKDF-SHA-256, and directional AES-256-GCM keys. Messages and delivery receipts are encrypted before transmission. Typing is enabled only after encrypted key confirmation. A verification code supports comparison through another trusted channel. See [the encryption walkthrough](docs/encryption.md).
+- **State:** Lua makes state transitions atomic. Batch and reservation leases are recoverable and fenced by unique IDs. Session/worker leases expire; recovery removes abandoned metadata. Only encrypted message envelopes enter transient Pub/Sub and server/socket memory, never Redis values or application logs. Plaintext exists in the participating browsers.
+- **Delivery:** the receiver's browser acknowledges each message ID; the sender displays `Delivered` only after that receipt returns. A timeout displays `Delivery unconfirmed`. No automatic retry occurs, avoiding accidental duplicate messages. Receipts authenticate successful decryption by the peer browser, not human reading.
 
 Redis Pub/Sub is [at-most-once](https://redis.io/docs/latest/develop/pubsub/): it can lose events during failures. Redis metadata and periodic reconciliation repair match state; receipts expose uncertainty for messages. This is an intentional fit for disposable conversations, not a durable messaging guarantee.
 
 Services emit structured JSON logs and operational metrics to stdout for collection by your preferred monitoring tools.
 
-See [architecture and protocol](docs/architecture.md) for state transitions and failure behavior.
+See [architecture and protocol](docs/architecture.md) for state transitions and failure behavior, and [end-to-end encryption](docs/encryption.md) for a step-by-step explanation and security boundaries.
 
 ## Configuration
 
-Settings are environment variables (also loaded from `.env` in the working directory). Defaults and timing validation live in `backend/strangers/config.py`; a complete starter is in `.env.example`. `VITE_WS_URL` is an optional build-time frontend override for split hosting; same-origin `/ws` is the default. The backend origin allowlist must match the frontend origin.
+Settings are environment variables (also loaded from `.env` in the working directory). Defaults and timing validation live in `backend/strangers/config.py`; a complete starter is in `.env.example`. `VITE_WS_URL` is an optional build-time frontend override for split hosting; same-origin `/ws` is the default. The backend origin allowlist must match the frontend origin. Production needs HTTPS/WSS for Web Crypto and secure delivery of the app. Localhost HTTP works for development; an HTTP LAN address generally does not.
 
 This design horizontally scales chat and matchmaking processes against **one Redis primary**. The atomic scripts span a global waiting pool and session keys; Redis Cluster sharding is not supported. At larger scale, partition the entire matchmaking pool and route users into independent shards. Increasing matchmaker replicas alone does not remove the Redis bottleneck.
 
 ## Privacy boundaries
 
-Leaving discards conversation state in this application; it cannot erase screenshots, text copied by a participant, or copies retained by a modified client. Connections reveal network addresses to the hosting infrastructure. Do not call this end-to-end encrypted or network-anonymous: TLS protects transport, and the application routes plaintext. Application logs contain operational counts only. Configure infrastructure access logs and retention according to your privacy requirements.
+Leaving discards conversation state in this application; it cannot erase screenshots, text copied by a participant, or copies retained by a modified client. Connections reveal network addresses to the hosting infrastructure. Text and receipts are end-to-end encrypted, while traffic metadata remains visible to infrastructure. Anonymous peers must compare verification codes through another trusted channel to detect active key substitution during setup. The served app code and participant devices must be trusted. There is no per-message ratchet or independent security audit. See [encryption boundaries](docs/encryption.md#boundaries). Application logs contain operational counts only. Configure infrastructure access logs and retention according to your privacy requirements.

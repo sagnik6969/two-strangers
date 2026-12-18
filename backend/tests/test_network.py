@@ -1,6 +1,7 @@
 """Opt-in real-network test using two Uvicorn processes and two matchmaking processes."""
 
 import asyncio
+import base64
 import json
 import os
 import socket
@@ -110,6 +111,24 @@ async def test_real_workers_match_receipt_rematch_and_crash(store: StateStore) -
                 expect_event(a, "matched"), expect_event(b, "matched")
             )
             assert first["match_id"] == second["match_id"]
+            public_key = base64.b64encode(b"\x04" + bytes(64)).decode()
+            envelope = {
+                "nonce": base64.b64encode(bytes(12)).decode(),
+                "ciphertext": base64.b64encode(b"opaque-network-payload" + bytes(16)).decode(),
+            }
+            for sender, receiver in [(a, b), (b, a)]:
+                await sender.send(
+                    json.dumps(
+                        {"type": "key", "match_id": first["match_id"], "public_key": public_key}
+                    )
+                )
+                assert (await expect_event(receiver, "key"))["public_key"] == public_key
+                await sender.send(
+                    json.dumps(
+                        {"type": "ready", "match_id": first["match_id"], "id": "b" * 32, **envelope}
+                    )
+                )
+                await expect_event(receiver, "ready")
             message_id = "a" * 32
             await a.send(
                 json.dumps(
@@ -117,14 +136,22 @@ async def test_real_workers_match_receipt_rematch_and_crash(store: StateStore) -
                         "type": "message",
                         "match_id": first["match_id"],
                         "id": message_id,
-                        "text": "network integration test",
+                        **envelope,
                     }
                 )
             )
             received = await expect_event(b, "message")
-            assert received["text"] == "network integration test"
+            assert received["ciphertext"] == envelope["ciphertext"]
+            assert "text" not in received
             await b.send(
-                json.dumps({"type": "received", "match_id": first["match_id"], "id": message_id})
+                json.dumps(
+                    {
+                        "type": "received",
+                        "match_id": first["match_id"],
+                        "id": message_id,
+                        **envelope,
+                    }
+                )
             )
             assert (await expect_event(a, "delivered"))["id"] == message_id
             await a.send('{"type":"next"}')

@@ -52,19 +52,21 @@ Active pairs are held in reciprocal session hashes; no separate active-conversat
 | `claim:<token>` | Claimed IDs, never text | 5 s lease; 90 s defensive TTL |
 | `reservation:<match>` | Two session IDs | 5 s lease; removed on activation, 90 s defensive TTL |
 | `leases` | Sorted claim/reservation deadlines | Bounded recovery removes expired entries |
-| `events:<worker>` | Pub/Sub channel | Transient notifications, text, and receipts |
+| `events:<worker>` | Pub/Sub channel | Transient notifications, public keys, ciphertext and encrypted receipts |
 
 If every service is stopped, indexes may remain until matchmakers restart; Redis itself must have persistence/backups disabled for this ephemeral deployment. Individual records expire independently. Recovery never needs conversation contents. A worker that misses its own heartbeat deadline fails closed rather than reviving its old sockets.
 
 ## Browser protocol
 
-All frames are JSON text. The maximum incoming frame is 16 KiB; text is limited to 2,000 Unicode code points by the backend (the browser uses a stricter UTF-16 length cap). IDs are UUID-style strings. Session IDs and worker IDs are not exposed to browsers.
+All frames are JSON text. The maximum incoming frame is 16 KiB; decrypted text is limited to 2,000 UTF-16 code units by the browsers. The backend accepts only bounded encrypted envelopes, with up to 8,016 decoded ciphertext bytes (including the authentication tag). IDs are UUID-style strings. Session IDs and worker IDs are not exposed to browsers.
 
 Client commands:
 
 ```json
-{"type":"message","match_id":"<match>","id":"<unique UUID>","text":"Hello"}
-{"type":"received","match_id":"<match>","id":"<message UUID>"}
+{"type":"key","match_id":"<match>","public_key":"<base64 P-256 public key>"}
+{"type":"ready","match_id":"<match>","id":"<UUID>","nonce":"<base64>","ciphertext":"<base64>"}
+{"type":"message","match_id":"<match>","id":"<unique UUID>","nonce":"<base64>","ciphertext":"<base64>"}
+{"type":"received","match_id":"<match>","id":"<message UUID>","nonce":"<base64>","ciphertext":"<base64>"}
 {"type":"next"}
 {"type":"stop"}
 {"type":"pong"}
@@ -75,18 +77,25 @@ Server events:
 ```json
 {"type":"waiting"}
 {"type":"matched","match_id":"<match>"}
-{"type":"message","match_id":"<match>","id":"<UUID>","text":"Hello"}
-{"type":"delivered","match_id":"<match>","id":"<UUID>"}
+{"type":"key","match_id":"<match>","public_key":"<base64 P-256 public key>"}
+{"type":"ready","match_id":"<match>","id":"<UUID>","nonce":"<base64>","ciphertext":"<base64>"}
+{"type":"message","match_id":"<match>","id":"<UUID>","nonce":"<base64>","ciphertext":"<base64>"}
+{"type":"delivered","match_id":"<match>","id":"<UUID>","nonce":"<base64>","ciphertext":"<base64>"}
 {"type":"delivery_failed","match_id":"<match>","id":"<UUID>"}
 {"type":"disconnected","reason":"stranger_left"}
 {"type":"error","code":"search_rate_limited"}
 {"type":"ping"}
 ```
 
-`disconnected.reason` is `stranger_left` or `stopped`. Errors include `invalid_command`, `stale_match`, `duplicate_message`, and `search_rate_limited`. A lost receipt yields `delivery_failed`, even if the recipient saw the message. The UI therefore calls it **Delivery unconfirmed**. The server timeout is 10 s plus up to one heartbeat tick; the browser has an independent 15 s deadline. No retransmission or read receipts are implemented.
+`disconnected.reason` is `stranger_left` or `stopped`. Errors include `invalid_command`, `stale_match`, `duplicate_message`, `invalid_handshake`, and `search_rate_limited`. A lost receipt yields `delivery_failed`, even if the recipient saw the message. The UI therefore calls it **Delivery unconfirmed**. The server timeout is 10 s plus up to one heartbeat tick; the browser has an independent 15 s deadline. No retransmission or read receipts are implemented.
+
+The backend relays at most one `key` and one `ready` command per sender per match. It rejects plaintext messages. A browser remains in `securing` after `matched` until the peer's encrypted confirmation authenticates. Public keys and all encrypted relays use the same atomic match fencing as messages. A new match discards all browser key references and creates fresh keys. Legacy plaintext clients are incompatible and must reload when upgrading.
+
+The sender encrypts receipts with purpose `received`, even though the backend forwards them with routing type `delivered`. The backend never verifies GCM tags; the recipient browser does. See [the encryption walkthrough](encryption.md) for derivation, authentication context, verification codes and limitations.
 
 ## Failure behavior
 
+- A failed key exchange, invalid encrypted event, or setup taking over 15 seconds closes the browser connection. There is no plaintext fallback. A lost key exchange event requires a new conversation.
 - A dead matchmaker's batch and incomplete reservations are requeued after their leases expire. Multiple reapers are safe.
 - Lost match notifications are repaired by worker reconciliation every 5 s. A missed reservation can expire and be retried.
 - A dead worker's heartbeat expires after 20 s. The surviving partner detects it on the next reconciliation; its conversation is cleared. Dead session metadata is reaped separately.

@@ -37,6 +37,10 @@ const emptyStates = {
     title: "Looking for a stranger…",
     body: "Keep this tab open. Your chat will start automatically when someone joins.",
   },
+  securing: {
+    title: "Securing your conversation…",
+    body: "Exchanging encryption keys with your stranger.",
+  },
   active: {
     title: "Say hello.",
     body: "You’re both here. What’s on your mind?",
@@ -54,6 +58,7 @@ const emptyStates = {
 const statusLabels = {
   connecting: "Connecting",
   waiting: "Finding your stranger",
+  securing: "Setting up encryption",
   active: "You’re connected",
   idle: "Conversation ended",
   offline: "You’re offline",
@@ -68,7 +73,10 @@ export function App() {
   const emptyState = emptyStates[chat.status];
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const active = chat.status === "active";
-  const waiting = chat.status === "waiting" || chat.status === "connecting";
+  const waiting =
+    chat.status === "waiting" ||
+    chat.status === "connecting" ||
+    chat.status === "securing";
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -153,6 +161,21 @@ export function App() {
             </div>
             <span className="text-only">TEXT ONLY</span>
           </div>
+
+          {active && (
+            <details className="encryption-details">
+              <summary>End-to-end encrypted · Verify connection</summary>
+              <p>
+                Compare this code with your stranger through another trusted
+                channel. Matching codes verify the same encryption keys.
+              </p>
+              <code>{chat.verificationCode}</code>
+              <p>
+                Without comparing codes, key substitution during setup cannot be
+                detected. Your device and the app code must also be trusted.
+              </p>
+            </details>
+          )}
 
           <div className="chat-body" ref={bodyRef}>
             {chat.messages.length === 0 ? (

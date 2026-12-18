@@ -786,3 +786,22 @@ h1 span {
     scroll-behavior: auto !important;
   }
 }
+
+.encryption-details {
+  padding: 10px 24px;
+  color: var(--muted, #53665e);
+  font-size: 12px;
+  border-bottom: 1px solid #e6ebe7;
+}
+.encryption-details summary {
+  cursor: pointer;
+}
+.encryption-details p {
+  margin: 8px 0;
+  line-height: 1.5;
+}
+.encryption-details code {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #245b49;
+}

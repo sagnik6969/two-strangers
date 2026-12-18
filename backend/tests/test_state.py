@@ -101,7 +101,7 @@ async def test_disconnect_ends_pair_and_fences_old_messages(store: StateStore) -
         "relay",
         id="b",
         match=match,
-        event={"type": "message", "id": "old", "text": "late"},
+        event={"type": "message", "id": "old", "ciphertext": "late-encrypted-envelope"},
     )
 
 
@@ -149,14 +149,14 @@ async def test_chat_content_is_published_but_never_stored(store: StateStore) -> 
                 "relay",
                 id="a",
                 match="match",
-                event={"type": "message", "id": "message-id", "text": "private-content"},
+                event={"type": "message", "id": "message-id", "ciphertext": "opaque-ciphertext"},
             )
             == 1
         )
         event = await subscriber.get_message(ignore_subscribe_messages=True, timeout=1)
-        assert json.loads(event["data"])["text"] == "private-content"
+        assert json.loads(event["data"])["ciphertext"] == "opaque-ciphertext"
     async for key in store.redis.scan_iter(f"{store.settings.redis_prefix}*"):
-        assert b"private-content" not in (await store.redis.dump(key))
+        assert b"opaque-ciphertext" not in (await store.redis.dump(key))
 
 
 async def test_expired_session_cannot_be_renewed(store: StateStore) -> None:

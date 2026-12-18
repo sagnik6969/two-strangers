@@ -1,9 +1,10 @@
 """Strict browser protocol and small, infrastructure-independent traffic controls."""
 
+import base64
 import time
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, field_validator
 
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-f0-9-]{32,36}$")]
 
@@ -14,21 +15,57 @@ class Command(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-class Message(Command):
-    """A text message scoped to one conversation and a browser-generated unique ID."""
+class KeyExchange(Command):
+    """A public, uncompressed P-256 key scoped to one conversation."""
+
+    type: Literal["key"]
+    match_id: Identifier
+    public_key: str = Field(min_length=88, max_length=88)
+
+    @field_validator("public_key")
+    @classmethod
+    def validate_public_key(cls, value: str) -> str:
+        """Return canonical base64 for a 65-byte point; browsers validate curve membership."""
+        raw = base64.b64decode(value, validate=True)
+        if len(raw) != 65 or raw[0] != 4 or base64.b64encode(raw).decode() != value:
+            raise ValueError("invalid public key")
+        return value
+
+
+class Encrypted(Command):
+    """A bounded opaque AES-GCM envelope; the service never receives a decryption key."""
+
+    match_id: Identifier
+    id: Identifier
+    nonce: str = Field(pattern=r"^[A-Za-z0-9+/]{16}$")
+    ciphertext: str = Field(min_length=24, max_length=10688)
+
+    @field_validator("ciphertext")
+    @classmethod
+    def validate_ciphertext(cls, value: str) -> str:
+        """Return canonical base64 containing up to 8,000 UTF-8 bytes plus a GCM tag."""
+        raw = base64.b64decode(value, validate=True)
+        if not 17 <= len(raw) <= 8016 or base64.b64encode(raw).decode() != value:
+            raise ValueError("invalid ciphertext")
+        return value
+
+
+class Ready(Encrypted):
+    """Encrypted key confirmation sent once before enabling the composer."""
+
+    type: Literal["ready"]
+
+
+class Message(Encrypted):
+    """An encrypted message scoped to one match and browser-generated unique ID."""
 
     type: Literal["message"]
-    match_id: Identifier
-    id: Identifier
-    text: str = Field(min_length=1, max_length=2000)
 
 
-class Received(Command):
-    """Receipt sent only after the receiving browser handles a message event."""
+class Received(Encrypted):
+    """Encrypted receipt sent only after the receiving browser authenticates a message."""
 
     type: Literal["received"]
-    match_id: Identifier
-    id: Identifier
 
 
 class Control(Command):
@@ -37,7 +74,9 @@ class Control(Command):
     type: Literal["next", "stop", "pong"]
 
 
-client_command = TypeAdapter(Annotated[Message | Received | Control, Field(discriminator="type")])
+client_command = TypeAdapter(
+    Annotated[KeyExchange | Ready | Message | Received | Control, Field(discriminator="type")]
+)
 
 
 class TokenBucket:

@@ -14,7 +14,15 @@ from pydantic import ValidationError
 from redis.exceptions import RedisError
 
 from strangers.config import Settings
-from strangers.protocol import Control, Message, Received, TokenBucket, client_command
+from strangers.protocol import (
+    Control,
+    KeyExchange,
+    Message,
+    Ready,
+    Received,
+    TokenBucket,
+    client_command,
+)
 from strangers.state import StateStore
 
 logger = logging.getLogger("strangers.chat")
@@ -33,6 +41,8 @@ class Connection:
         self.lock = asyncio.Lock()
         self.status: str | None = None
         self.match: str | None = None
+        self.key_sent = False
+        self.ready_sent = False
         self.pending: dict[str, float] = {}
         self.received: OrderedDict[str, None] = OrderedDict()
         self.sent: OrderedDict[str, None] = OrderedDict()
@@ -73,6 +83,8 @@ class Connection:
         self.pending.clear()
         self.received.clear()
         self.sent.clear()
+        self.key_sent = False
+        self.ready_sent = False
 
 
 class ChatWorker:
@@ -188,7 +200,8 @@ class ChatWorker:
                                 "type": "message",
                                 "match_id": connection.match,
                                 "id": message_id,
-                                "text": data["text"],
+                                "nonce": data["nonce"],
+                                "ciphertext": data["ciphertext"],
                             }
                         )
                 elif data["type"] == "delivered" and message_id in connection.pending:
@@ -198,6 +211,19 @@ class ChatWorker:
                             "type": "delivered",
                             "match_id": connection.match,
                             "id": message_id,
+                            "nonce": data["nonce"],
+                            "ciphertext": data["ciphertext"],
+                        }
+                    )
+                elif data["type"] in {"key", "ready"}:
+                    fields = (
+                        ("public_key",) if data["type"] == "key" else ("id", "nonce", "ciphertext")
+                    )
+                    connection.emit(
+                        {
+                            "type": data["type"],
+                            "match_id": connection.match,
+                            **{field: data[field] for field in fields},
                         }
                     )
 
@@ -258,9 +284,26 @@ class ChatWorker:
                     "relay",
                     id=connection.id,
                     match=connection.match,
-                    event={"type": "delivered", "id": command.id},
+                    event={
+                        "type": "delivered",
+                        "id": command.id,
+                        "nonce": command.nonce,
+                        "ciphertext": command.ciphertext,
+                    },
                 )
                 del connection.received[command.id]
+            return
+
+        if isinstance(command, KeyExchange | Ready):
+            flag = "key_sent" if isinstance(command, KeyExchange) else "ready_sent"
+            if getattr(connection, flag) or (
+                isinstance(command, Ready) and not connection.key_sent
+            ):
+                connection.emit({"type": "error", "code": "invalid_handshake"})
+                return
+            setattr(connection, flag, True)
+            event = command.model_dump(exclude={"match_id"})
+            await self.store.execute("relay", id=connection.id, match=connection.match, event=event)
             return
 
         if not isinstance(command, Message):
@@ -269,7 +312,7 @@ class ChatWorker:
             connection.emit({"type": "error", "code": "duplicate_message"})
             return
         if (
-            not command.text.strip()
+            not connection.ready_sent
             or not connection.messages.allow()
             or len(connection.pending) >= 64
         ):
@@ -283,7 +326,12 @@ class ChatWorker:
             "relay",
             id=connection.id,
             match=connection.match,
-            event={"type": "message", "id": command.id, "text": command.text},
+            event={
+                "type": "message",
+                "id": command.id,
+                "nonce": command.nonce,
+                "ciphertext": command.ciphertext,
+            },
         )
         if not published:
             connection.pending.pop(command.id, None)

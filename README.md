@@ -76,7 +76,9 @@ Tests use a unique Redis namespace and remove only their own keys. The default s
 
 Redis Pub/Sub is [at-most-once](https://redis.io/docs/latest/develop/pubsub/): it can lose events during failures. Redis metadata and periodic reconciliation repair match state; receipts expose uncertainty for messages. This is an intentional fit for disposable conversations, not a durable messaging guarantee.
 
-See [architecture and protocol](docs/architecture.md) for state transitions and [operations](docs/operations.md) for hosting guidance.
+Services emit structured JSON logs and operational metrics to stdout for collection by your preferred monitoring tools.
+
+See [architecture and protocol](docs/architecture.md) for state transitions and failure behavior.
 
 ## Configuration
 

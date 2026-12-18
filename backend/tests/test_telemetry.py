@@ -1,4 +1,4 @@
-"""Verify CloudWatch metric records and content-free diagnostics."""
+"""Verify structured metric records and content-free diagnostics."""
 
 import json
 import logging
@@ -6,8 +6,8 @@ import logging
 from strangers.telemetry import JsonFormatter
 
 
-def test_cloudwatch_record() -> None:
-    """Emit numeric samples with a service dimension and omit arbitrary log attributes."""
+def test_metric_record() -> None:
+    """Preserve numeric samples and event metadata while omitting arbitrary attributes."""
     record = logging.makeLogRecord(
         {
             "name": "strangers.chat",
@@ -19,19 +19,21 @@ def test_cloudwatch_record() -> None:
     line = JsonFormatter().format(record)
     assert "private message" not in line
     event = json.loads(line)
-    assert event["service"] == "strangers.chat"
-    assert event["connections"] == 4
-    assert event["_aws"]["Timestamp"] == int(record.created * 1000)
-    assert event["_aws"]["CloudWatchMetrics"] == [
-        {
-            "Namespace": "2Strangers",
-            "Dimensions": [["service"]],
-            "Metrics": [{"Name": "connections", "Unit": "Count"}],
-        }
-    ]
+    assert event == {
+        "timestamp": record.created,
+        "level": record.levelname,
+        "service": "strangers.chat",
+        "event": "worker_metrics",
+        "connections": 4,
+    }
 
 
 def test_plain_operational_event() -> None:
     """A warning without a metric should remain a plain JSON log event."""
     record = logging.makeLogRecord({"name": "strangers.app", "msg": "redis_unavailable"})
-    assert "_aws" not in json.loads(JsonFormatter().format(record))
+    assert json.loads(JsonFormatter().format(record)) == {
+        "timestamp": record.created,
+        "level": record.levelname,
+        "service": "strangers.app",
+        "event": "redis_unavailable",
+    }

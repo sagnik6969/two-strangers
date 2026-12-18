@@ -1,4 +1,4 @@
-"""Content-free JSON logs suitable for stdout collection by ECS and CloudWatch."""
+"""Content-free JSON logs and operational metrics for collection from stdout."""
 
 import json
 import logging
@@ -18,18 +18,6 @@ class JsonFormatter(logging.Formatter):
             "event": record.getMessage(),
             **metrics,
         }
-        if metrics:
-            # Use only the service name as a dimension to bound metric cardinality.
-            event["_aws"] = {
-                "Timestamp": int(record.created * 1000),
-                "CloudWatchMetrics": [
-                    {
-                        "Namespace": "2Strangers",
-                        "Dimensions": [["service"]],
-                        "Metrics": [{"Name": name, "Unit": "Count"} for name in metrics],
-                    }
-                ],
-            }
         return json.dumps(event)
 
 

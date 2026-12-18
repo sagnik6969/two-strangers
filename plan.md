@@ -22,7 +22,7 @@ There should be no authentication, user profiles, persistent user data, chat his
 | Temporary state management | Redis |
 | Redis client | redis-py (async) |
 | Containerization | Docker |
-| Monitoring and logging | AWS CloudWatch |
+| Monitoring and logging | Structured JSON logs and operational metrics |
 
 Keep the frontend lightweight and simple.
 
@@ -61,7 +61,7 @@ Initial configurable parameters:
 - Support horizontal scaling without requiring session affinity.
 - Temporary network disconnection recovery is outside the current scope.
 
-The intended deployment environment is AWS ECS with an Application Load Balancer. Keep the application portable across cloud providers.
+Deploy the containers behind a WebSocket-capable load balancer. Keep the application portable across hosting platforms.
 
 **Infrastructure code is not required.**
 

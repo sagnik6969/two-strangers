@@ -58,6 +58,7 @@ def create_redis(settings: Settings) -> Redis:
     """Return a bounded, decoded Redis pool with finite command/connect timeouts."""
     pool = BlockingConnectionPool.from_url(
         settings.redis_url,
+        password=settings.redis_password.get_secret_value() if settings.redis_password else None,
         decode_responses=True,
         max_connections=64,
         timeout=3,

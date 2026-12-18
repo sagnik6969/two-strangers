@@ -1,6 +1,6 @@
 """Environment-based configuration shared by chat and matchmaking processes."""
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     redis_url: str = "redis://localhost:6379/0"
+    redis_password: SecretStr | None = None
     redis_prefix: str = "strangers:"
     allowed_origins: list[str] = [
         "http://localhost:5173",
